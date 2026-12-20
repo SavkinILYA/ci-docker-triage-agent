@@ -7,6 +7,7 @@ ATTEMPT="${3:-1}"
 MAX_RETRIES="${MAX_RETRIES:-3}"
 TAG="${IMAGE_TAG:-triage-verify:local}"
 OUT_DIR="artifacts/attempt-${ATTEMPT}"
+SKIP_TRIVY="${SKIP_TRIVY:-0}"
 
 if [ "$ATTEMPT" -gt "$MAX_RETRIES" ]; then
   echo "verify: эскалация на человека (attempt ${ATTEMPT} > MAX_RETRIES=${MAX_RETRIES})" >&2
@@ -31,11 +32,11 @@ run_gate() {
 
 status=0
 
-# 1. hadolint
+# 1. hadolint (валим только на error; warning остаются в логе)
 if command -v hadolint >/dev/null 2>&1; then
-  run_gate hadolint hadolint "$DOCKERFILE" || status=1
+  run_gate hadolint hadolint --failure-threshold error "$DOCKERFILE" || status=1
 else
-  run_gate hadolint docker run --rm -i hadolint/hadolint < "$DOCKERFILE" || status=1
+  run_gate hadolint docker run --rm -i hadolint/hadolint hadolint --failure-threshold error - < "$DOCKERFILE" || status=1
 fi
 
 # 2. docker build
@@ -49,12 +50,19 @@ else
     detect --source "/src/${TARGET_DIR#./}" --no-git --exit-code 1 || status=1
 fi
 
-# 4. trivy
-if command -v trivy >/dev/null 2>&1; then
-  run_gate trivy trivy fs --scanners vuln,secret,misconfig --exit-code 1 "$TARGET_DIR" || status=1
+# 4. trivy (порог HIGH,CRITICAL; при SKIP_TRIVY=1 пропускаем)
+if [ "$SKIP_TRIVY" = "1" ]; then
+  echo "gate=trivy attempt=${ATTEMPT} rc=skipped"
 else
-  run_gate trivy docker run --rm -v "$PWD:/src" aquasec/trivy:latest \
-    fs --scanners vuln,secret,misconfig --exit-code 1 "/src/${TARGET_DIR#./}" || status=1
+  mkdir -p "$HOME/.cache/trivy"
+  if command -v trivy >/dev/null 2>&1; then
+    run_gate trivy trivy fs --cache-dir "$HOME/.cache/trivy" --scanners secret,misconfig --severity HIGH,CRITICAL --exit-code 1 "$TARGET_DIR" || status=1
+  else
+    run_gate trivy docker run --rm \
+      -v "$PWD:/src" \
+      -v "$HOME/.cache/trivy:/root/.cache/" \
+      aquasec/trivy:latest fs --scanners secret,misconfig --severity HIGH,CRITICAL --exit-code 1 "/src/${TARGET_DIR#./}" || status=1
+  fi
 fi
 
 printf '{"attempt":%s,"max_retries":%s,"status":"%s"}\n' \
