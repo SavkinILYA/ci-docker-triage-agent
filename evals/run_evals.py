@@ -9,13 +9,13 @@ from pathlib import Path
 FIXTURES_DIR = Path("evals/fixtures")
 VERIFY_SCRIPT = Path("scripts/verify.sh")
 
-EXPECTED_FIXTURES = [
-    "broken-apt-cache",
-    "leaked-arg-secret",
-    "runs-as-root",
-    "broken-copy-path",
-    "unpinned-base-tag",
-    "multi-stage-leak",
+FIXTURE_SPECS: list[tuple[str, str]] = [
+    ("broken-apt-cache", "FAIL"),
+    ("leaked-arg-secret", "FAIL"),
+    ("runs-as-root", "FAIL"),
+    ("broken-copy-path", "FAIL"),
+    ("unpinned-base-tag", "FAIL"),
+    ("multi-stage-leak", "FAIL"),
 ]
 
 
@@ -24,14 +24,18 @@ def main() -> int:
         print("ERROR: scripts/verify.sh not found", file=sys.stderr)
         return 2
 
-    skip_trivy = os.environ.get("SKIP_TRIVY", "1")
-    rows: list[tuple[str, str, int]] = []
+    skip_trivy = os.environ.get("SKIP_TRIVY", "0")
+    expected_override = os.environ.get("EXPECTED_STATUS")
 
-    for name in EXPECTED_FIXTURES:
+    rows: list[tuple[str, str, str, str, int]] = []
+    eval_passed = 0
+
+    for name, default_expected in FIXTURE_SPECS:
+        expected = expected_override or default_expected
         fixture_dir = FIXTURES_DIR / name
         dockerfile = fixture_dir / "Dockerfile"
         if not dockerfile.exists():
-            rows.append((name, "MISSING", 2))
+            rows.append((name, expected, "MISSING", "NO", 2))
             continue
 
         env = os.environ.copy()
@@ -45,15 +49,24 @@ def main() -> int:
             capture_output=True,
             check=False,
         )
-        status = "PASS" if proc.returncode == 0 else "FAIL"
-        rows.append((name, status, proc.returncode))
+        actual = "PASS" if proc.returncode == 0 else "FAIL"
+        matched = actual == expected
+        if matched:
+            eval_passed += 1
+        rows.append((name, expected, actual, "YES" if matched else "NO", proc.returncode))
 
-    print(f"{'FIXTURE':<24} {'STATUS':<8} {'RC':<4}")
-    print("-" * 38)
-    for name, status, rc in rows:
-        print(f"{name:<24} {status:<8} {rc:<4}")
+    total = len(rows)
+    pass_rate = (eval_passed / total * 100.0) if total else 0.0
 
-    return 0
+    print(f"{'FIXTURE':<22} {'EXP':<6} {'ACT':<7} {'EVAL':<5} {'RC':<3}")
+    print("-" * 49)
+    for name, expected, actual, eval_ok, rc in rows:
+        print(f"{name:<22} {expected:<6} {actual:<7} {eval_ok:<5} {rc:<3}")
+
+    print("-" * 49)
+    print(f"eval_pass: {eval_passed}/{total} ({pass_rate:.1f}%)  SKIP_TRIVY={skip_trivy}")
+
+    return 0 if eval_passed == total else 1
 
 
 if __name__ == "__main__":
