@@ -6,7 +6,8 @@ TARGET_DIR="${2:-$(dirname "$DOCKERFILE")}"
 ATTEMPT="${3:-1}"
 MAX_RETRIES="${MAX_RETRIES:-3}"
 TAG="${IMAGE_TAG:-triage-verify:local}"
-OUT_DIR="artifacts/attempt-${ATTEMPT}"
+FIXTURE_NAME="${4:-$(basename "$TARGET_DIR")}"
+OUT_DIR="artifacts/${FIXTURE_NAME}/attempt-${ATTEMPT}"
 SKIP_TRIVY="${SKIP_TRIVY:-0}"
 
 if [ "$ATTEMPT" -gt "$MAX_RETRIES" ]; then
