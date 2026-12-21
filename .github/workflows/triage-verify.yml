@@ -1,0 +1,54 @@
+name: Triage Verify
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: triage-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Guard protected paths
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          chmod +x scripts/diff-guard.sh
+          ./scripts/diff-guard.sh "origin/${BASE_REF}"
+
+      - name: Install verification tools
+        run: |
+          # Подставь установку hadolint, gitleaks и trivy под ваш раннер/кэш
+          # или используй self-hosted runner с уже установленными бинарниками.
+          command -v docker >/dev/null
+          command -v hadolint >/dev/null
+          command -v gitleaks >/dev/null
+          command -v trivy >/dev/null
+
+      - name: Run baseline verification on fixtures
+        env:
+          SKIP_TRIVY: "0"
+        run: |
+          chmod +x scripts/verify.sh
+          python3 evals/run_evals.py
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: triage-artifacts-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
